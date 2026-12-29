@@ -7,6 +7,12 @@ module Plume
 	class Catalog
 		ROWID_NAMES = %w[rowid oid _rowid_].freeze
 
+		# Every database keeps its schema in a table of its own, which goes by two names. SQLite reports
+		# reads of it as sqlite_master, or sqlite_temp_master for temp's, whichever name the query used
+		SCHEMA_TABLE_COLUMNS = %w[type name tbl_name rootpage sql].freeze
+		SCHEMA_TABLE_NAMES = %w[sqlite_schema sqlite_master].freeze
+		TEMP_SCHEMA_TABLE_NAMES = %w[sqlite_temp_schema sqlite_temp_master].freeze
+
 		# `columns` is nil when they cannot be known, like a CREATE TABLE … AS SELECT * from a table
 		# the catalog lacks; any column name is then taken as written. `generated_columns` are among
 		# `columns` too, since they can be read like any other, but nothing can write to them.
@@ -55,6 +61,7 @@ module Plume
 			@views = {}
 			@indexes = {}
 			@triggers = {}
+			@databases = []
 		end
 
 		def add_table(name, columns, schema: "main", hidden_columns: [], generated_columns: [], rowid_alias: nil, without_rowid: false, module_name: nil)
@@ -74,7 +81,7 @@ module Plume
 
 		# Unqualified names are looked up the way SQLite does: temp first, then main,
 		# then attached databases in the order they were added
-		def table(name, schema: nil) = lookup(@tables, name, schema)
+		def table(name, schema: nil) = lookup(@tables, name, schema) || schema_table(name, schema)
 		def view(name, schema: nil) = lookup(@views, name, schema)
 		def index(name, schema: nil) = lookup(@indexes, name, schema)
 		def trigger(name, schema: nil) = lookup(@triggers, name, schema)
@@ -122,13 +129,16 @@ module Plume
 			@views = @views.dup
 			@indexes = @indexes.dup
 			@triggers = @triggers.dup
+			@databases = @databases.dup
 		end
 
 		def load_sqlite(db)
 			db.execute("PRAGMA database_list").each do |(_seq, schema, _file)|
+				@databases << schema
 				master = (schema == "temp") ? "sqlite_temp_master" : "#{quote(schema)}.sqlite_master"
 				db.execute("SELECT type, name, tbl_name, sql FROM #{master} WHERE type IN ('table', 'view', 'index', 'trigger')").each do |(type, name, table, sql)|
-					next if name.start_with?("sqlite_")
+					# Automatic indexes have no SQL, and come from their table's CREATE TABLE instead
+					next if type == "index" && sql.nil?
 
 					case type
 					when "view"
@@ -211,6 +221,25 @@ module Plume
 				collection.find { |(_s, n), _| n == name.to_s.downcase(:ascii) }&.last
 		end
 
+		# The schema table of a database the catalog knows - main and temp always, and any other
+		# that holds something or was attached when the catalog was read
+		def schema_table(name, schema)
+			temp = TEMP_SCHEMA_TABLE_NAMES.any? { |n| Catalog.same_name?(n, name) }
+			return unless temp || SCHEMA_TABLE_NAMES.any? { |n| Catalog.same_name?(n, name) }
+
+			if temp || Catalog.same_name?(schema, "temp")
+				return if schema && !Catalog.same_name?(schema, "temp")
+
+				schema, name = "temp", "sqlite_temp_master"
+			else
+				schema ||= "main"
+				known = ["main", *@databases, *@tables.each_value.map(&:schema), *@views.each_value.map(&:schema)]
+				schema = known.find { |s| Catalog.same_name?(s, schema) } or return
+				name = "sqlite_master"
+			end
+			Table.new(schema:, name:, columns: SCHEMA_TABLE_COLUMNS, hidden_columns: [].freeze, generated_columns: [].freeze, rowid_alias: nil, without_rowid: false, module_name: nil)
+		end
+
 		def schema_of(name, statement) = name.schema || (statement.temporary ? "temp" : "main")
 
 		def add_create_table(statement)
@@ -227,6 +256,9 @@ module Plume
 			generated = statement.columns.select { |c| c.constraints&.any?(GeneratedAsColumnConstraint) }.map(&:name)
 			add_table(name, columns, schema:, generated_columns: generated, rowid_alias: rowid_alias(statement), without_rowid: statement.without_row_id)
 			Catalog.autoindexes(statement).each { |index| add_index(index, name, schema:) }
+			# The first AUTOINCREMENT table in a schema brings the table that keeps their counters
+			autoincrement = [*statement.columns.flat_map { |c| c.constraints || [] }, *statement.constraints].any? { |c| (PrimaryKeyColumnConstraint === c || PrimaryKeyTableConstraint === c) && c.autoincrement }
+			add_table("sqlite_sequence", %w[name seq], schema:) if autoincrement && !table("sqlite_sequence", schema:)
 		end
 
 		def add_create_view(statement)

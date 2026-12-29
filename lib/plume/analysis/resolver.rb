@@ -306,7 +306,8 @@ module Plume
 					else
 						[]
 					end
-				tables.each { |t| act(:analyze, name: t.name, schema: t.schema, node: statement) unless t.module_name }
+				# Nor does it gather statistics on SQLite's own tables, even when one is named
+				tables.each { |t| act(:analyze, name: t.name, schema: t.schema, node: statement) unless t.module_name || t.name.downcase(:ascii).start_with?("sqlite_") }
 			end
 
 			# SQLite hands the authorizer a PRAGMA's value as text, unquoted and without a plus sign
