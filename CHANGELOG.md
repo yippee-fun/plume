@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Fixed: `sqlite_schema`, `sqlite_master`, `sqlite_temp_schema` and `sqlite_temp_master` raised "no such table" in the analysis, though every database has them. They resolve now, reported as `sqlite_master` and `temp.sqlite_temp_master` the way the authorizer reports them
+- Fixed: `Catalog.from_sqlite` left out `sqlite_sequence` and `sqlite_stat1`, which are real tables a query can read. `Catalog.from_sql` adds `sqlite_sequence` with the first `AUTOINCREMENT` table of a schema, as SQLite does, and ANALYZE skips SQLite's own tables
 - Fixed: analyzing a PRAGMA whose value is not valid UTF-8 raised `ArgumentError` instead of reporting the pragma
 - Fixed: naming the columns of a scalar subquery walked its source text again at each enclosing query, so a chain of them took quadratic time. Reads are unchanged, as are the names of `FROM` subqueries, CTEs, views, and `CREATE TABLE AS`
 

@@ -16,6 +16,7 @@ ACTIONS_SCHEMA = <<~SQL
 	CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END;
 	CREATE TEMP TRIGGER ttr AFTER INSERT ON tt BEGIN SELECT 1; END;
 	CREATE VIRTUAL TABLE f USING fts5(x);
+	CREATE TABLE s (id INTEGER PRIMARY KEY AUTOINCREMENT);
 SQL
 
 [
@@ -35,7 +36,7 @@ SQL
 	"PRAGMA journal_mode = 'wal'", "PRAGMA user_version",
 	"BEGIN", "BEGIN IMMEDIATE TRANSACTION", "COMMIT", "END", "ROLLBACK", "SAVEPOINT s", "RELEASE s", "RELEASE SAVEPOINT s", "ROLLBACK TO s",
 	"ATTACH 'x.db' AS other", "ATTACH DATABASE ':memory:' AS other", "DETACH aux", "DETACH DATABASE aux",
-	"REINDEX ti", "REINDEX t", "REINDEX", "REINDEX nocase", "ANALYZE t", "ANALYZE", "ANALYZE main", "ANALYZE ti", "VACUUM",
+	"REINDEX ti", "REINDEX t", "REINDEX", "REINDEX nocase", "ANALYZE t", "ANALYZE", "ANALYZE main", "ANALYZE ti", "ANALYZE sqlite_sequence", "ANALYZE sqlite_master", "REINDEX sqlite_sequence", "VACUUM",
 	"EXPLAIN SELECT a FROM t", "EXPLAIN QUERY PLAN DELETE FROM u"
 ].each do |sql|
 	test "we do what SQLite says: #{sql}" do
@@ -47,7 +48,8 @@ SQL
 		# ANALYZE makes sqlite_stat1 the first time, and SQLite goes through a schema's tables in its own order
 		actions = expected.actions.reject { |_, name, *| name.start_with?("sqlite_stat") }
 		assert_equal access.actions.map { |a| [a.action, a.name, a.detail, a.schema] }.sort_by(&:inspect), actions.sort_by(&:inspect)
-		assert_equal access.reads.references.each_with_object({}) { |r, h| (h[r.table] ||= Set.new) << r.column if r.column }, expected.columns
+		# Renaming a table renames its counter in sqlite_sequence too, which is SQLite keeping its own books
+		assert_equal access.reads.references.each_with_object({}) { |r, h| (h[r.table] ||= Set.new) << r.column if r.column }, expected.columns.except("sqlite_sequence")
 		# The oracle knows tables by their bare names
 		assert_equal access.writes.references.to_set(&:table), expected.deleted
 		# ALTER TABLE rewrites the schema with SQL functions of SQLite's own

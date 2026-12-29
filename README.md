@@ -341,6 +341,8 @@ reads.calls      # => #<Set: {"like"}>
 
 The catalog can also come from a live database with `Plume::Catalog.from_sqlite(db)`, or be left out - then `SELECT *` is reported as a read of the column `"*"` and unqualified columns only resolve when there is a single table in scope.
 
+SQLite's own tables are in every catalog. `sqlite_schema` and `sqlite_master` read as `sqlite_master`, and temp's schema table reads as `temp.sqlite_temp_master`, which is how the authorizer names them too. A catalog from SQL gets `sqlite_sequence` with its first `AUTOINCREMENT` table, and one from a live database gets `sqlite_sequence` and `sqlite_stat1` if the file has them. So a guard that only lets some tables through has to leave these out as well - they list every table, index and trigger with its SQL.
+
 Anything that cannot be attributed (an unknown table or column, an ambiguous name) raises `Plume::Analysis::Error` with a pointer into the SQL. Pass `strict: false` to get the partial result and a list in `reads.unresolved` instead. Each entry of `reads.references` carries the AST node it came from, so you can point at it too - see [examples/read_guard.rb](examples/read_guard.rb) for a small column-level access check built on top.
 
 The results are tested against SQLite's own [authorizer callback](https://www.sqlite.org/c3ref/set_authorizer.html), which is also the place to enforce access rules at runtime when you have a connection. `Plume.reads` is for when you want to vet SQL ahead of time, without a database, or with good error messages. It reports one thing the authorizer does not: the right-hand join columns of `USING` and `NATURAL` joins.
